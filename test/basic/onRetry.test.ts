@@ -156,3 +156,141 @@ test('domain, onRetry and onFail options should work when retrying initial chunk
   });
   await rsbuild.server.close();
 });
+
+test('should not evaluate test or domain on successful non-retried loads', async ({
+  page,
+}) => {
+  const rsbuild = await createRsbuildWithMiddleware([], {
+    minify: true,
+    test: (url) => {
+      (window as unknown as { __TEST_CALLS__?: string[] }).__TEST_CALLS__ = [
+        ...((window as unknown as { __TEST_CALLS__?: string[] })
+          .__TEST_CALLS__ || []),
+        url,
+      ];
+      return true;
+    },
+    domain: () => {
+      (window as unknown as { __DOMAIN_CALLS__?: number }).__DOMAIN_CALLS__ =
+        ((window as unknown as { __DOMAIN_CALLS__?: number })
+          .__DOMAIN_CALLS__ || 0) + 1;
+      return [window.location.origin];
+    },
+    onSuccess(context) {
+      console.info('onSuccess', context);
+    },
+  });
+
+  try {
+    await gotoPage(page, rsbuild);
+    await expect(page.locator('#comp-test')).toHaveText('Hello CompTest');
+    await delay();
+
+    const counts = await page.evaluate(() => ({
+      testCalls:
+        (window as unknown as { __TEST_CALLS__?: string[] }).__TEST_CALLS__
+          ?.length || 0,
+      domainCalls:
+        (window as unknown as { __DOMAIN_CALLS__?: number }).__DOMAIN_CALLS__ ||
+        0,
+    }));
+
+    expect(counts).toEqual({ testCalls: 0, domainCalls: 0 });
+  } finally {
+    await rsbuild.server.close();
+  }
+});
+
+test('should skip registering document load listener when onSuccess is not configured', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const orig = Document.prototype.addEventListener;
+    (window as unknown as { __DOC_LISTENERS__?: string[] }).__DOC_LISTENERS__ =
+      [];
+    Document.prototype.addEventListener = function (
+      type: string,
+      listener: EventListenerOrEventListenerObject | null,
+      options?: boolean | AddEventListenerOptions,
+    ) {
+      if (options === true) {
+        (
+          window as unknown as { __DOC_LISTENERS__?: string[] }
+        ).__DOC_LISTENERS__?.push(type);
+      }
+      return orig.call(this, type, listener, options);
+    };
+  });
+
+  const rsbuild = await createRsbuildWithMiddleware([], {
+    minify: true,
+    onRetry(context) {
+      console.info('onRetry', context);
+    },
+  });
+
+  try {
+    await gotoPage(page, rsbuild);
+    await expect(page.locator('#comp-test')).toHaveText('Hello CompTest');
+
+    const listeners = await page.evaluate(
+      () =>
+        (window as unknown as { __DOC_LISTENERS__?: string[] })
+          .__DOC_LISTENERS__ || [],
+    );
+
+    expect(listeners).toContain('error');
+    expect(listeners).not.toContain('load');
+  } finally {
+    await rsbuild.server.close();
+  }
+});
+
+test('onSuccess should fire for retried link elements and ignore rules without onSuccess', async ({
+  page,
+}) => {
+  const cssBlocked = createBlockMiddleware({
+    blockNum: 1,
+    urlPrefix: '/static/css/index.css',
+  });
+  const jsBlocked = createBlockMiddleware({
+    blockNum: 1,
+    urlPrefix: '/static/js/index.js',
+  });
+
+  const rsbuild = await createRsbuildWithMiddleware([cssBlocked, jsBlocked], {
+    minify: true,
+    rules: [
+      {
+        test: /\.js$/,
+        max: 2,
+      },
+      {
+        test: /\.css$/,
+        max: 2,
+        onSuccess(context) {
+          console.info('onSuccess', context);
+        },
+      },
+    ],
+  });
+
+  try {
+    const { onSuccessContextList } = await proxyPageConsole(page, rsbuild.port);
+    await gotoPage(page, rsbuild);
+    await expect(page.locator('#comp-test')).toHaveText('Hello CompTest');
+    await delay();
+
+    expect(onSuccessContextList).toMatchObject([
+      {
+        times: 1,
+        domain: '<ORIGIN>',
+        url: '<ORIGIN>/static/css/index.css',
+        tagName: 'link',
+        isAsyncChunk: false,
+      },
+    ]);
+  } finally {
+    await rsbuild.server.close();
+  }
+});

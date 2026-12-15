@@ -50,7 +50,7 @@ function validateTargetInfo(
     }
   | false {
   const target: HTMLElement = e.target as HTMLElement;
-  const tagName = target.tagName.toLocaleLowerCase();
+  const tagName = target.tagName.toLowerCase();
 
   const url = getRequestUrl(target);
   if (!url) {
@@ -246,17 +246,18 @@ function retry(rules: NormalizedRuntimeRetryOptions[], e: Event) {
 }
 
 function load(rules: NormalizedRuntimeRetryOptions[], e: Event) {
-  const targetInfo = validateTargetInfo(rules, e);
-  if (targetInfo === false) {
-    return;
-  }
-  const { target, tagName, url, rule } = targetInfo;
-  const domain = findCurrentDomain(url, rule);
+  const target = e.target as HTMLElement;
   const retryTimes = Number(target.dataset.rbRetryTimes) || 0;
   if (retryTimes === 0) {
     return;
   }
+  const targetInfo = validateTargetInfo(rules, e);
+  if (targetInfo === false) {
+    return;
+  }
+  const { tagName, url, rule } = targetInfo;
   if (typeof rule.onSuccess === 'function') {
+    const domain = findCurrentDomain(url, rule);
     const context: AssetsRetryHookContext = {
       times: retryTimes,
       domain,
@@ -293,19 +294,21 @@ function registerInitialChunkRetry() {
         },
         true,
       );
-      document.addEventListener(
-        'load',
-        (e) => {
-          if (e && e.target instanceof Element) {
-            try {
-              load(config, e);
-            } catch (err) {
-              console.error('load error captured', err);
+      if (config.some((rule) => typeof rule.onSuccess === 'function')) {
+        document.addEventListener(
+          'load',
+          (e) => {
+            if (e && e.target instanceof HTMLElement) {
+              try {
+                load(config, e);
+              } catch (err) {
+                console.error('load error captured', err);
+              }
             }
-          }
-        },
-        true,
-      );
+          },
+          true,
+        );
+      }
     }
   } catch (err) {
     console.error('monitor error captured', err);
