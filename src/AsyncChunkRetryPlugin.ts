@@ -94,6 +94,10 @@ class AsyncChunkRetryPlugin implements Rspack.RspackPluginInstance {
         '__RUNTIME_GLOBALS_RSBUILD_LOAD_STYLESHEET__',
         '__webpack_require__.rbLoadStyleSheet',
       )
+      .replaceAll(
+        '__RUNTIME_GLOBALS_RSBUILD_MARK_ASYNC_CHUNK__',
+        '__webpack_require__.rbMarkAsyncChunk',
+      )
       .replaceAll('__RUNTIME_GLOBALS_PUBLIC_PATH__', RuntimeGlobals.publicPath)
       .replaceAll('__RUNTIME_GLOBALS_LOAD_SCRIPT__', RuntimeGlobals.loadScript)
       .replaceAll('__RETRY_OPTIONS__', serialize(this.runtimeOptions));
@@ -102,6 +106,7 @@ class AsyncChunkRetryPlugin implements Rspack.RspackPluginInstance {
   apply(compiler: Rspack.Compiler): void {
     compiler.hooks.thisCompilation.tap(this.name, (compilation) => {
       const isRspack = this.isRspack;
+
       compilation.hooks.runtimeModule.tap(this.name, (module) => {
         const constructorName =
           // @ts-expect-error Rspack exposes constructorName on rendered runtime modules.
@@ -111,14 +116,28 @@ class AsyncChunkRetryPlugin implements Rspack.RspackPluginInstance {
           constructorName === 'CssLoadingRuntimeModule';
 
         if (isCssLoadingRuntimeModule) {
-          // Reuse the URL computed by the CSS runtime in both runtime modes.
           modifyRuntimeModule(
             module,
-            (originSource) =>
-              originSource.replace(
+            (originSource) => {
+              // Step 1: Reuse the URL computed by the CSS runtime in both runtime modes.
+              const withRetryUrl = originSource.replace(
                 /^([ \t]*)(var fullhref = [^\r\n]+;)$/m,
                 '$1$2\n$1if (__webpack_require__.rbLoadStyleSheet) fullhref = __webpack_require__.rbLoadStyleSheet(fullhref, chunkId);',
-              ),
+              );
+
+              // Step 2: Register the canonical relative CSS filename only after the
+              // existing-stylesheet early return so adopted host <link> tags keep
+              // initial-chunk retry ownership.
+              const withRegistration = withRetryUrl.replace(
+                /^([ \t]*)(if\s*\([\w$]+\(href,\s*fullhref\)\)\s*return\s+resolve\(\);)$/m,
+                '$1$2\n$1if (__webpack_require__.rbMarkAsyncChunk) __webpack_require__.rbMarkAsyncChunk(href);',
+              );
+
+              const registrationMatched = withRegistration !== withRetryUrl;
+              return registrationMatched
+                ? `${withRegistration}\n__webpack_require__.rbCssRegistered = 1;`
+                : `${withRetryUrl}\n__webpack_require__.rbCssFallback = 1;`;
+            },
             isRspack,
           );
           return;

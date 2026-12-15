@@ -53,6 +53,8 @@ declare global {
   var __RUNTIME_GLOBALS_LOAD_SCRIPT__: LoadScript;
   // __webpack_require__.rbLoadStyleSheet
   var __RUNTIME_GLOBALS_RSBUILD_LOAD_STYLESHEET__: LoadStyleSheet;
+  // __webpack_require__.rbMarkAsyncChunk
+  var __RUNTIME_GLOBALS_RSBUILD_MARK_ASYNC_CHUNK__: (filename: unknown) => void;
   // RuntimeGlobals.publicPath
   var __RUNTIME_GLOBALS_PUBLIC_PATH__: string;
 }
@@ -175,10 +177,32 @@ function nextRetry(
 const originalEnsureChunk = __RUNTIME_GLOBALS_ENSURE_CHUNK__;
 const originalGetChunkScriptFilename =
   __RUNTIME_GLOBALS_GET_CHUNK_SCRIPT_FILENAME__;
+const hasCssFilenameGetter = Boolean(
+  __RUNTIME_GLOBALS_GET_MINI_CSS_EXTRACT_FILENAME__ ||
+  __RUNTIME_GLOBALS_GET_CSS_FILENAME__,
+);
 const originalGetCssFilename =
   __RUNTIME_GLOBALS_GET_MINI_CSS_EXTRACT_FILENAME__ ||
   __RUNTIME_GLOBALS_GET_CSS_FILENAME__ ||
   (() => null);
+
+function markAsyncChunk(filename: unknown) {
+  if (
+    typeof window === 'undefined' ||
+    typeof filename !== 'string' ||
+    !filename
+  ) {
+    return;
+  }
+  try {
+    if (!window.__RB_ASYNC_CHUNKS__) {
+      window.__RB_ASYNC_CHUNKS__ = {};
+    }
+    window.__RB_ASYNC_CHUNKS__[filename] = true;
+  } catch (e) {
+    console.error(ERROR_PREFIX, 'mark async chunk filename error', e);
+  }
+}
 const originalLoadScript = __RUNTIME_GLOBALS_LOAD_SCRIPT__;
 
 // if users want to support es5, add Promise polyfill first https://github.com/webpack/webpack/issues/12877
@@ -194,21 +218,26 @@ function ensureChunk(chunkId: string): Promise<unknown> {
 
   const result = originalEnsureChunk(...(args as Parameters<EnsureChunk>));
 
-  try {
-    const originalScriptFilename = originalGetChunkScriptFilename(chunkId);
-    const originalCssFilename = originalGetCssFilename(chunkId);
-
-    // mark the async chunk name in the global variables and share it with initial chunk retry to avoid duplicate retrying
-    if (typeof window !== 'undefined') {
-      if (originalScriptFilename) {
-        window.__RB_ASYNC_CHUNKS__[originalScriptFilename] = true;
+  if (typeof window !== 'undefined') {
+    const req = __RUNTIME_GLOBALS_REQUIRE__ as
+      { rbCssRegistered?: number; rbCssFallback?: number } | undefined;
+    const needCssFallback =
+      hasCssFilenameGetter &&
+      (!req?.rbCssRegistered || Boolean(req.rbCssFallback));
+    try {
+      const originalScriptFilename = originalGetChunkScriptFilename(chunkId);
+      markAsyncChunk(originalScriptFilename);
+      if (needCssFallback) {
+        const originalCssFilename = originalGetCssFilename(chunkId);
+        markAsyncChunk(originalCssFilename);
       }
-      if (originalCssFilename) {
-        window.__RB_ASYNC_CHUNKS__[originalCssFilename] = true;
-      }
+    } catch (e) {
+      console.error(
+        ERROR_PREFIX,
+        'get original script or CSS filename error',
+        e,
+      );
     }
-  } catch (e) {
-    console.error(ERROR_PREFIX, 'get original script or CSS filename error', e);
   }
 
   // if __webpack_require__.e is polluted by other runtime codes, fallback to originalEnsureChunk
@@ -341,6 +370,7 @@ function registerAsyncChunkRetry() {
       ) => Promise<unknown>;
       __RUNTIME_GLOBALS_LOAD_SCRIPT__ = loadScript;
       __RUNTIME_GLOBALS_RSBUILD_LOAD_STYLESHEET__ = loadStyleSheet;
+      __RUNTIME_GLOBALS_RSBUILD_MARK_ASYNC_CHUNK__ = markAsyncChunk;
     } catch (e) {
       console.error(
         ERROR_PREFIX,
