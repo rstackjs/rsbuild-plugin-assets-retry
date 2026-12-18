@@ -3,9 +3,7 @@ import { ERROR_PREFIX } from '../constants.js';
 /**
  * Resolve `config.domain` to a `string[]`.
  *
- * When `domain` is a function, it is evaluated in the browser and the result is
- * cached back onto `config.domain`, so the function runs once when the retry
- * script starts rather than on every retry.
+ * Evaluate a domain function on first use and cache the list on the rule.
  */
 export function getDomainList(config: NormalizedRuntimeRetryOptions): string[] {
   const { domain } = config;

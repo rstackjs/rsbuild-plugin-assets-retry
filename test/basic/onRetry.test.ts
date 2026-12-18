@@ -201,6 +201,57 @@ test('should not evaluate test or domain on successful non-retried loads', async
   }
 });
 
+test('should read the current backup domain on the first failure after a successful load', async ({
+  page,
+}) => {
+  type TestWindow = Window & { backup: string };
+  const rsbuild = await createRsbuildWithMiddleware([], {
+    minify: true,
+    type: ['img'],
+    domain: () => [location.origin, (window as TestWindow).backup],
+    onSuccess(context) {
+      console.info('onSuccess', context);
+    },
+  });
+
+  try {
+    await page.addInitScript(() => {
+      (window as TestWindow).backup = 'https://a.test';
+    });
+    await page.route(/\/(first|second)\.svg/, (route) => {
+      const url = new URL(route.request().url());
+      if (url.hostname === 'localhost' && url.pathname === '/second.svg') {
+        return route.abort();
+      }
+      return route.fulfill({
+        contentType: 'image/svg+xml',
+        body: '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>',
+      });
+    });
+    await gotoPage(page, rsbuild);
+    const retry = page.waitForRequest((req) =>
+      new URL(req.url()).hostname.endsWith('.test'),
+    );
+    await page.evaluate(async () => {
+      const first = new Image();
+      document.body.append(first);
+      await new Promise<void>((resolve, reject) => {
+        first.onload = () => resolve();
+        first.onerror = reject;
+        first.src = '/first.svg';
+      });
+
+      (window as TestWindow).backup = 'https://b.test';
+      const second = new Image();
+      document.body.append(second);
+      second.src = '/second.svg';
+    });
+    expect(new URL((await retry).url()).origin).toBe('https://b.test');
+  } finally {
+    await rsbuild.server.close();
+  }
+});
+
 test('should skip registering document load listener when onSuccess is not configured', async ({
   page,
 }) => {
