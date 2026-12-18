@@ -23,9 +23,9 @@ export type RuntimeRetryOptionsWithDefaultValue = {
    * Specifies the retry domain when assets fail to load.
    *
    * Besides a static array, a function returning `string[]` can be passed. The
-   * function is serialized into the runtime and evaluated in the browser when
-   * the retry script starts, so it can read values that only exist at runtime
-   * (e.g. `window.*`). The returned value is resolved once and cached.
+   * function is serialized into the runtime and evaluated in the browser the
+   * first time the rule needs the domain list. Successful initial loads skip
+   * this lookup. The rule caches the returned list for subsequent retries.
    *
    * The function must be self-contained: it cannot close over build-time
    * variables, only browser globals.

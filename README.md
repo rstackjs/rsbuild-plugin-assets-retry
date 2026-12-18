@@ -149,14 +149,14 @@ defineConfig({
 
 #### Resolving the domain at runtime
 
-When the domain list is only known in the browser (for example it is injected on `window` at application startup), pass a function instead of a static array. Like the `onRetry` / `onFail` callbacks, the function is serialized into the runtime script and evaluated in the browser when the retry script starts, so it can read values that do not exist at build time:
+When the domain list is only known in the browser (for example it is injected on `window` at application startup), pass a function instead of a static array. Like the `onRetry` / `onFail` callbacks, the function is serialized into the runtime script and evaluated in the browser the first time the rule needs the domain list, so it can read values that do not exist at build time:
 
 ```js
 // rsbuild.config.ts
 defineConfig({
   plugins: [
     pluginAssetsRetry({
-      // Evaluated in the browser at startup, not at build time.
+      // Read the current backup domains on first use.
       domain: () => [
         // It can be http://localhost:3000 or https://cdn1.com.
         window.location.origin,
@@ -188,7 +188,7 @@ defineConfig({
 });
 ```
 
-The returned value is resolved once when the retry script starts and cached for subsequent retries.
+Each rule caches the returned list for subsequent retries. A successful initial load skips this lookup, so changes to the backup domains before the first failure can still take effect.
 
 > [!NOTE]
 > The function must be self-contained: it cannot close over build-time variables (they do not exist in the browser), only over browser globals such as `window`.
